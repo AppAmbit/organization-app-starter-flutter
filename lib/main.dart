@@ -46,6 +46,7 @@ class _AppRoot extends ConsumerWidget {
 
     if (isLoggedIn) {
       ref.read(selectedTabIndexProvider.notifier).select(0);
+      ref.read(bottomBarVisibleProvider.notifier).show();
     }
 
     navigator.pushAndRemoveUntil(

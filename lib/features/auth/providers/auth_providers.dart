@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:organization_app_starter/app/app_providers.dart';
 import 'package:organization_app_starter/features/auth/data/auth_repository.dart';
+import 'package:organization_app_starter/features/notifications/providers/notifications_providers.dart';
 import 'package:organization_app_starter/features/auth/models/user_model.dart';
 
 enum AuthSessionEvent { remotelyInvalidated }
@@ -133,14 +135,17 @@ class AuthNotifier extends AsyncNotifier<AuthUser?> {
   Future<AuthUser?> build() async {
     final restored = await _repo.restoreSession();
     if (restored == null) return null;
-    restored.onInvalidated.then((valid) {
-      if (!valid) {
-        _repo.clearLocalSessionOnly().catchError((_) {});
-        _clearFormState();
-        ref.read(authSessionEventProvider.notifier).emit(
-            AuthSessionEvent.remotelyInvalidated);
-        state = const AsyncData(null);
-      }
+    final restoredUserId = restored.user.id;
+    restored.onInvalidated.then((valid) async {
+      if (valid) return;
+      // Ignore the result if the user changed while it was validating.
+      if (state.asData?.value?.id != restoredUserId) return;
+      await _repo.clearLocalSessionOnly().catchError((_) {});
+      if (state.asData?.value?.id != restoredUserId) return;
+      _resetSessionState();
+      ref.read(authSessionEventProvider.notifier).emit(
+          AuthSessionEvent.remotelyInvalidated);
+      state = const AsyncData(null);
     });
     return restored.user;
   }
@@ -161,7 +166,7 @@ class AuthNotifier extends AsyncNotifier<AuthUser?> {
     } catch (e, st) {
       debugPrint('[AuthNotifier] logout error (best-effort): $e\n$st');
     }
-    _clearFormState();
+    _resetSessionState();
     state = const AsyncData(null);
   }
 
@@ -169,15 +174,20 @@ class AuthNotifier extends AsyncNotifier<AuthUser?> {
     final current = state.asData?.value;
     if (current == null) return;
     await _repo.deleteAccount(current);
-    _clearFormState();
+    _resetSessionState();
     state = const AsyncData(null);
   }
 
-  void _clearFormState() {
+  /// Resets global UI state so the next user starts clean.
+  void _resetSessionState() {
     ref.read(loginFormProvider.notifier).reset();
     ref.read(registerFormProvider.notifier).reset();
     ref.read(profileDeletingProvider.notifier).setValue(false);
     ref.read(authGateIsLoginProvider.notifier).setValue(true);
+    ref.read(selectedTabIndexProvider.notifier).select(0);
+    ref.read(bottomBarVisibleProvider.notifier).show();
+    ref.read(settingsVisibleProvider.notifier).hide();
+    ref.invalidate(notificationsProvider);
   }
 
   /// Called on app resume. Validates the current session against the DB.
@@ -189,16 +199,19 @@ class AuthNotifier extends AsyncNotifier<AuthUser?> {
     bool shouldLogout = false;
     try {
       final isValid = await _repo.validateCurrentSession();
+      if (state.asData?.value?.id != current.id) return;
       if (!isValid) {
         await _repo.logout();
-        _clearFormState();
+        if (state.asData?.value?.id != current.id) return;
+        _resetSessionState();
         ref.read(authSessionEventProvider.notifier).emit(
             AuthSessionEvent.remotelyInvalidated);
         shouldLogout = true;
       }
     } catch (e, st) {
       debugPrint('[AuthNotifier] checkSessionOnResume error: $e\n$st');
-      // Validation threw — session is lost, don't stay stuck logged in.
+      await _repo.clearLocalSessionOnly().catchError((_) {});
+      _resetSessionState();
       shouldLogout = true;
     } finally {
       if (shouldLogout) state = const AsyncData(null);
