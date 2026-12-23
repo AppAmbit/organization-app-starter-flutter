@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:appambit_sdk_flutter/appambit_sdk_flutter.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:organization_app_starter/features/notifications/data/ios_notification_bridge.dart';
 import 'package:organization_app_starter/features/notifications/data/notifications_repository.dart';
 import 'package:organization_app_starter/features/auth/models/user_model.dart';
 import 'auth_db.dart';
@@ -19,7 +20,7 @@ class AuthRepository {
     await Future.wait([
       _sessionService.saveSessionLocally(session),
       AppAmbitSdk.trackEvent('User Logged In', {'email': user.email}),
-      AppAmbitSdk. setUserId(user.id.toString()),
+      AppAmbitSdk.setUserId(user.id.toString()),
       AppAmbitSdk.setEmail(user.email),
     ]);
     return user;
@@ -46,12 +47,11 @@ class AuthRepository {
         _sessionService.deleteSession(local.token).catchError((e) {
           debugPrint('[AuthRepository] logout deleteSession: $e');
         }),
-      NotificationsRepository().clear().catchError((e) {
+      _clearNotifications().catchError((e) {
         debugPrint('[AuthRepository] logout notifications: $e');
       }),
-      AppAmbitSdk.clearToken().catchError((e) {
-        debugPrint('[AuthRepository] logout clearToken: $e');
-      }),
+      // Don't call AppAmbitSdk.clearToken(): it blanks the SDK's API token and
+      // on Android it is never renewed (every later request gets HTTP 403).
       AppAmbitSdk.trackEvent('User Logged Out', {}).catchError((e) {
         debugPrint('[AuthRepository] logout trackEvent: $e');
       }),
@@ -65,11 +65,8 @@ class AuthRepository {
     // Remaining cleanup runs in parallel — best-effort.
     await Future.wait([
       _sessionService.clearLocalSession(),
-      NotificationsRepository().clear().catchError((e) {
+      _clearNotifications().catchError((e) {
         debugPrint('[AuthRepository] deleteAccount notifications: $e');
-      }),
-      AppAmbitSdk.clearToken().catchError((e) {
-        debugPrint('[AuthRepository] deleteAccount clearToken: $e');
       }),
       AppAmbitSdk.trackEvent('User Deleted Account', {'email': user.email})
           .catchError((e) {
@@ -78,11 +75,23 @@ class AuthRepository {
     ]);
   }
 
+  /// Also drains the iOS NSE queue, or its items would be merged back later.
+  Future<void> _clearNotifications() async {
+    await IosNotificationBridge.drainPending();
+    await NotificationsRepository().clear();
+  }
+
   Future<({AuthUser user, Future<bool> onInvalidated})?> restoreSession() {
     return _sessionService.restoreSession();
   }
 
-  Future<void> clearLocalSessionOnly() => _sessionService.clearLocalSession();
+  /// Local-only sign-out used when the server already rejected the session.
+  Future<void> clearLocalSessionOnly() async {
+    await _sessionService.clearLocalSession();
+    await _clearNotifications().catchError((e) {
+      debugPrint('[AuthRepository] clearLocalSessionOnly notifications: $e');
+    });
+  }
 
   Future<bool> validateCurrentSession() async {
     final local = await _sessionService.getLocalSession();

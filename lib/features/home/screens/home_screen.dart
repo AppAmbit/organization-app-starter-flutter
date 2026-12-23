@@ -76,7 +76,9 @@ class HomeScreen extends ConsumerWidget {
             return false;
           },
           child: RefreshIndicator(
-            onRefresh: () async => ref.invalidate(homeFeedSectionsProvider),
+            onRefresh: () => ref
+                .refresh(homeFeedSectionsProvider.future)
+                .then((_) {}, onError: (_) {}),
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [

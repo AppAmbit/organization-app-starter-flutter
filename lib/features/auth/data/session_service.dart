@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:organization_app_starter/core/constants.dart';
 import 'package:organization_app_starter/features/auth/models/auth_session.dart';
 import 'package:organization_app_starter/features/auth/models/user_model.dart';
+import 'db_utils.dart';
 
 class SessionService {
   static const _key = 'session';
@@ -36,7 +37,7 @@ class SessionService {
     final expiresAt = DateTime.now().add(Duration(days: AuthConstants.sessionExpiryDays));
 
     // Overwrite any previous session for this user — last login wins.
-    await AppAmbitDb.execute(
+    await dbExecuteOrThrow(
       'UPDATE ${AuthConstants.usersTable} SET token = ?, expires_at = ? WHERE id = ?',
       [tokenHash, expiresAt.toIso8601String(), user.id],
     );
@@ -49,10 +50,20 @@ class SessionService {
     );
   }
 
-  Future<void> saveSessionLocally(LocalSession session) async {
-    final json = jsonEncode(session.toMap());
-    await _secure.write(key: _key, value: json);
+  /// Serializes writes/deletes of the stored session so a late rejuvenation
+  /// can't resurrect it after logout. Static: shared by every instance.
+  static Future<void> _storageQueue = Future.value();
+
+  static Future<T> _serializedStorage<T>(Future<T> Function() op) {
+    final result = _storageQueue.then((_) => op());
+    _storageQueue = result.then((_) {}, onError: (_) {});
+    return result;
   }
+
+  Future<void> saveSessionLocally(LocalSession session) =>
+      _serializedStorage(() async {
+        await _secure.write(key: _key, value: jsonEncode(session.toMap()));
+      });
 
   Future<LocalSession?> getLocalSession() async {
     try {
@@ -67,13 +78,23 @@ class SessionService {
     }
   }
 
-  Future<void> clearLocalSession() async {
+  Future<LocalSession?> _readStoredSession() async {
     try {
-      await _secure.delete(key: _key);
-    } catch (e) {
-      debugPrint('[SessionService] Failed to clear local session: $e');
+      final json = await _secure.read(key: _key);
+      if (json == null || json.isEmpty) return null;
+      return LocalSession.fromMap(jsonDecode(json) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
     }
   }
+
+  Future<void> clearLocalSession() => _serializedStorage(() async {
+        try {
+          await _secure.delete(key: _key);
+        } catch (e) {
+          debugPrint('[SessionService] Failed to clear local session: $e');
+        }
+      });
 
   Future<bool> validateSessionRemote(String token, int userId) async {
     try {
@@ -105,7 +126,7 @@ class SessionService {
   Future<void> deleteSession(String token) async {
     try {
       final tokenHash = _hashToken(token);
-      await AppAmbitDb.execute(
+      await dbExecuteOrThrow(
         'UPDATE ${AuthConstants.usersTable} SET token = NULL, expires_at = NULL WHERE token = ?',
         [tokenHash],
       );
@@ -123,7 +144,7 @@ class SessionService {
   }
 
   Future<void> _clearTokenInDb(int userId) async {
-    await AppAmbitDb.execute(
+    await dbExecuteOrThrow(
       'UPDATE ${AuthConstants.usersTable} SET token = NULL, expires_at = NULL WHERE id = ?',
       [userId],
     );
@@ -145,7 +166,7 @@ class SessionService {
     try {
       final tokenHash = _hashToken(session.token);
       final newExpiresAt = DateTime.now().add(Duration(days: AuthConstants.sessionExpiryDays));
-      await AppAmbitDb.execute(
+      await dbExecuteOrThrow(
         'UPDATE ${AuthConstants.usersTable} SET expires_at = ? WHERE token = ?',
         [newExpiresAt.toIso8601String(), tokenHash],
       );
@@ -155,7 +176,12 @@ class SessionService {
         expiresAt: newExpiresAt.millisecondsSinceEpoch,
         user: session.user,
       );
-      await saveSessionLocally(rejuvenated);
+      // Only extend it if it is still the stored session.
+      await _serializedStorage(() async {
+        final current = await _readStoredSession();
+        if (current?.token != session.token) return;
+        await _secure.write(key: _key, value: jsonEncode(rejuvenated.toMap()));
+      });
     } catch (e) {
       debugPrint('[SessionService] Rejuvenate error (non-fatal): $e');
     }
@@ -168,8 +194,13 @@ class SessionService {
     if (local == null) return null;
 
     if (local.isExpired) {
-      await _clearTokenInDb(local.userId);
+      // Drop the local session first; the DB cleanup is best-effort.
       await clearLocalSession();
+      try {
+        await _clearTokenInDb(local.userId);
+      } catch (e) {
+        debugPrint('[SessionService] Expired token cleanup failed: $e');
+      }
       return null;
     }
 

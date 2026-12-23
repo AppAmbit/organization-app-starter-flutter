@@ -99,6 +99,7 @@ class ContentDetailScreen extends ConsumerWidget {
             padding: const EdgeInsets.all(20.0),
             child: HtmlWidget(
               legacy,
+              onTapUrl: _onTapUrl,
               textStyle: const TextStyle(
                   fontSize: 16, height: 1.6, color: AppColors.overlayDark),
             ),
@@ -132,6 +133,12 @@ class ContentDetailScreen extends ConsumerWidget {
     );
   }
 
+  /// flutter_widget_from_html_core does not open links on its own.
+  static Future<bool> _onTapUrl(String url) async {
+    await UrlLauncherService.launch(url);
+    return true;
+  }
+
   Widget _buildBlock(BuildContext context, ContentDetailBlock block) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 24.0),
@@ -147,6 +154,7 @@ class ContentDetailScreen extends ConsumerWidget {
         }
         return HtmlWidget(
           block.text!,
+          onTapUrl: _onTapUrl,
           textStyle: const TextStyle(
               fontSize: 16, height: 1.6, color: AppColors.overlayDark),
         );
@@ -158,8 +166,9 @@ class ContentDetailScreen extends ConsumerWidget {
           child: AppVideoPlayer(url: videoUrl),
         );
       case ContentBlockType.image:
-        final imageUrl = block.bannerImageUrl ?? block.bannerImage;
-        if (imageUrl == null || imageUrl.isEmpty) return const SizedBox.shrink();
+        final imageUrl = httpUrlOrNull(block.bannerImageUrl) ??
+            httpUrlOrNull(block.bannerImage);
+        if (imageUrl == null) return const SizedBox.shrink();
         return ClipRRect(
           borderRadius: BorderRadius.circular(16),
           child: AppNetworkImage(url: imageUrl, fit: BoxFit.cover),
@@ -167,14 +176,9 @@ class ContentDetailScreen extends ConsumerWidget {
       case ContentBlockType.button:
         final buttonText = block.buttonText ?? 'Click Here';
         final buttonUrl = block.buttonUrl;
-        Color? buttonColor;
-        if (block.buttonColor != null && block.buttonColor!.startsWith('#')) {
-          try {
-            final hex = block.buttonColor!.substring(1);
-            final value = int.parse(hex, radix: 16);
-            buttonColor = Color(hex.length == 8 ? value : value + 0xFF000000);
-          } catch (_) {}
-        }
+        final colorValue = parseCmsColor(block.buttonColor);
+        final Color? buttonColor =
+            colorValue == null ? null : Color(colorValue);
         return SizedBox(
           width: double.infinity,
           height: 54,

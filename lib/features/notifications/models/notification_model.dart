@@ -128,9 +128,10 @@ class NotificationModel {
     );
   }
 
+  /// Hashes UTF-8 bytes to match the Swift NSE, which iterates `String.utf8`.
   static String _djb2Hex(String raw) {
     int h = 5381;
-    for (final c in raw.codeUnits) {
+    for (final c in utf8.encode(raw)) {
       h = ((h << 5) + h + c) & 0xFFFFFFFF;
     }
     return 'auto_${h.toRadixString(16).padLeft(8, '0')}';

@@ -70,9 +70,18 @@ bool cmsParseBool(dynamic value) {
   return false;
 }
 
-// Returns a guaranteed-unique fallback when CMS record has no id or lookup_key.
+// Fallback id when the CMS record has no id or lookup_key. Derived from the
+// content so it is stable across fetches.
 String cmsFallbackId(Map<String, dynamic> map) {
-  return map['id']?.toString() ??
-      map['lookup_key']?.toString() ??
-      'cms_${DateTime.now().microsecondsSinceEpoch}';
+  final id = map['id']?.toString();
+  if (id != null && id.isNotEmpty) return id;
+  final lookup = map['lookup_key']?.toString();
+  if (lookup != null && lookup.isNotEmpty) return lookup;
+  final raw = '${map['title'] ?? ''}|${map['subtitle'] ?? ''}|'
+      '${map['image_url'] ?? map['image'] ?? ''}';
+  var h = 5381;
+  for (final c in raw.codeUnits) {
+    h = ((h << 5) + h + c) & 0xFFFFFFFF;
+  }
+  return 'cms_${h.toRadixString(16)}';
 }

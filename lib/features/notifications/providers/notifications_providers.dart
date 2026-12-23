@@ -32,14 +32,6 @@ class NotificationsNotifier extends AsyncNotifier<List<NotificationModel>> {
   }
 
   Future<void> add(NotificationModel item) async {
-    final current = state.asData?.value ?? [];
-    final existing = current.where((e) => e.id == item.id).firstOrNull;
-    if (existing != null) {
-      item = item.copyWith(
-        read: item.read || existing.read,
-        receivedAt: existing.receivedAt,
-      );
-    }
     state = AsyncData(await _repo.upsert(item));
   }
 

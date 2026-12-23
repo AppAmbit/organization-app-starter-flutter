@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 
 import 'package:organization_app_starter/core/constants.dart';
 import 'package:organization_app_starter/features/auth/models/user_model.dart';
+import 'db_utils.dart';
 
 class EmailAlreadyExistsError implements Exception {
   final String message;
@@ -38,6 +39,8 @@ class AuthDB {
       [name.trim(), normalizedEmail, hashPassword(password, normalizedEmail), createdAt, normalizedEmail],
     );
 
+    // A failed write also reports rowsWritten == 0, so check the error first.
+    result.orThrow();
     if (result.rowsWritten == 0) {
       throw const EmailAlreadyExistsError();
     }
@@ -73,6 +76,7 @@ class AuthDB {
     await AppAmbitDb
         .from(AuthConstants.usersTable)
         .where('id', userId)
-        .delete();
+        .delete()
+        .then((r) => r.orThrow());
   }
 }
