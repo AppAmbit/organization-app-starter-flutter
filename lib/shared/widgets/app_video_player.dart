@@ -14,10 +14,12 @@ class AppVideoPlayer extends StatefulWidget {
 }
 
 class _AppVideoPlayerState extends State<AppVideoPlayer> {
-  late VideoPlayerController _videoController;
+  VideoPlayerController? _videoController;
   ChewieController? _chewieController;
-  final ValueNotifier<bool> _isError = ValueNotifier(false);
-  final ValueNotifier<bool> _initialized = ValueNotifier(false);
+  bool _isError = false;
+
+  /// Bumped on each (re)initialization and on dispose to discard stale loads.
+  int _generation = 0;
 
   @override
   void initState() {
@@ -26,65 +28,88 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
   }
 
   @override
-  void dispose() {
-    _videoController.dispose();
-    _chewieController?.dispose();
-    _isError.dispose();
-    _initialized.dispose();
-    super.dispose();
-  }
-
-  Future<void> _initialize() async {
-    try {
-      _videoController =
-          VideoPlayerController.networkUrl(Uri.parse(widget.url));
-      await _videoController.initialize();
-      _chewieController = ChewieController(
-        videoPlayerController: _videoController,
-        aspectRatio: _videoController.value.aspectRatio,
-        autoPlay: false,
-        looping: false,
-        errorBuilder: (context, _) =>
-            const Center(child: Icon(Icons.error_outline, color: AppColors.white, size: 48)),
-      );
-      _initialized.value = true;
-    } catch (e, st) {
-      debugPrint('[AppVideoPlayer] init failed: $e\n$st');
-      _isError.value = true;
+  void didUpdateWidget(covariant AppVideoPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _disposeControllers();
+      setState(() => _isError = false);
+      _initialize();
     }
   }
 
   @override
+  void dispose() {
+    _generation++;
+    _disposeControllers();
+    super.dispose();
+  }
+
+  void _disposeControllers() {
+    _chewieController?.dispose();
+    _chewieController = null;
+    _videoController?.dispose();
+    _videoController = null;
+  }
+
+  Future<void> _initialize() async {
+    final generation = ++_generation;
+    final uri = Uri.tryParse(widget.url);
+    if (uri == null || !uri.hasScheme) {
+      setState(() => _isError = true);
+      return;
+    }
+
+    final controller = VideoPlayerController.networkUrl(uri);
+    _videoController = controller;
+    try {
+      await controller.initialize();
+    } catch (e, st) {
+      debugPrint('[AppVideoPlayer] init failed: $e\n$st');
+      if (mounted && generation == _generation) {
+        setState(() => _isError = true);
+      }
+      return;
+    }
+
+    if (!mounted || generation != _generation) return;
+
+    setState(() {
+      _chewieController = ChewieController(
+        videoPlayerController: controller,
+        aspectRatio: controller.value.aspectRatio,
+        autoPlay: false,
+        looping: false,
+        errorBuilder: (context, _) => const Center(
+            child: Icon(Icons.error_outline, color: AppColors.white, size: 48)),
+      );
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([_isError, _initialized]),
-      builder: (context, _) {
-        if (_isError.value) {
-          return AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Container(
-              color: AppColors.overlayDark,
-              child: const Center(
-                  child: Icon(Icons.error_outline, color: AppColors.white, size: 48)),
-            ),
-          );
-        }
-        if (_chewieController != null &&
-            _chewieController!.videoPlayerController.value.isInitialized) {
-          return AspectRatio(
-            aspectRatio: _videoController.value.aspectRatio,
-            child: Chewie(controller: _chewieController!),
-          );
-        }
-        return AspectRatio(
-          aspectRatio: 16 / 9,
-          child: Container(
-            color: AppColors.overlayDark,
-            child: const Center(
-                child: CircularProgressIndicator(color: AppColors.white)),
-          ),
-        );
-      },
+    if (_isError) {
+      return AspectRatio(
+        aspectRatio: 16 / 9,
+        child: Container(
+          color: AppColors.overlayDark,
+          child: const Center(
+              child: Icon(Icons.error_outline, color: AppColors.white, size: 48)),
+        ),
+      );
+    }
+    final chewie = _chewieController;
+    if (chewie != null && chewie.videoPlayerController.value.isInitialized) {
+      return AspectRatio(
+        aspectRatio: chewie.videoPlayerController.value.aspectRatio,
+        child: Chewie(controller: chewie),
+      );
+    }
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: Container(
+        color: AppColors.overlayDark,
+        child: const Center(child: CircularProgressIndicator(color: AppColors.white)),
+      ),
     );
   }
 }

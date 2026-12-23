@@ -38,6 +38,33 @@ class ContentDetailBlock {
   }
 }
 
+/// Parses a CMS color string. Accepts `#RGB`, `#RRGGBB` and `#RRGGBBAA`
+/// (CSS order — alpha last). Returns null for anything else.
+int? parseCmsColor(String? raw) {
+  if (raw == null) return null;
+  var hex = raw.trim();
+  if (!hex.startsWith('#')) return null;
+  hex = hex.substring(1);
+  if (!RegExp(r'^[0-9a-fA-F]+$').hasMatch(hex)) return null;
+  if (hex.length == 3) {
+    hex = hex.split('').map((c) => '$c$c').join();
+  }
+  if (hex.length == 6) return 0xFF000000 | int.parse(hex, radix: 16);
+  if (hex.length == 8) {
+    // CSS #RRGGBBAA → Flutter 0xAARRGGBB
+    final rgb = int.parse(hex.substring(0, 6), radix: 16);
+    final a = int.parse(hex.substring(6), radix: 16);
+    return (a << 24) | rgb;
+  }
+  return null;
+}
+
+String? httpUrlOrNull(String? value) {
+  if (value == null) return null;
+  final v = value.trim();
+  return v.startsWith('http://') || v.startsWith('https://') ? v : null;
+}
+
 bool _isRelationStub(Map<String, dynamic> map) {
   if (map.containsKey('type')) return false;
   final keys = map.keys;

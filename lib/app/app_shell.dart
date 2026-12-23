@@ -62,16 +62,17 @@ class _AppShellState extends ConsumerState<AppShell>
 
       if (hasPermission) {
         await Future.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
         await PushNotificationsSdk.setNotificationsEnabled(true);
         return;
       }
 
-      bool isGranted = false;
-      await PushNotificationsSdk.requestNotificationPermission(
-        callback: (granted) => isGranted = granted,
-      );
+      await PushNotificationsSdk.requestNotificationPermission();
+      final isGranted = await PushNotificationsSdk.hasNotificationPermission();
+      if (!mounted) return;
       if (isGranted) {
         await Future.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
         await PushNotificationsSdk.setNotificationsEnabled(true);
       } else {
         SnackBarAppWidget.show(
@@ -82,6 +83,7 @@ class _AppShellState extends ConsumerState<AppShell>
     });
 
     PushNotificationsSdk.setForegroundListener((data) {
+      if (!mounted) return;
       ref
           .read(notificationsProvider.notifier)
           .add(NotificationModel.fromPush(data));
@@ -93,6 +95,9 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    // The SDK has no way to remove listeners; swap in no-ops.
+    PushNotificationsSdk.setForegroundListener(_noopListener);
+    PushNotificationsSdk.setOpenedListener(_noopListener);
     super.dispose();
   }
 
@@ -104,11 +109,15 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
+  static void _noopListener(PushNotificationData _) {}
+
   void _handleOpened(PushNotificationData data) {
+    if (!mounted) return;
     final model = NotificationModel.fromPush(data);
     AnalyticsService.trackNotificationOpened(
         title: model.title, body: model.message);
-    ref.read(notificationsProvider.notifier).markRead(model.id);
+    // Upsert: the record may not be stored yet (cold start, undrained NSE queue).
+    ref.read(notificationsProvider.notifier).add(model.copyWith(read: true));
 
     if (model.route == NotificationRoute.contentDetail &&
         (model.contentId?.isNotEmpty ?? false)) {
@@ -132,6 +141,10 @@ class _AppShellState extends ConsumerState<AppShell>
     final isVisible = ref.watch(bottomBarVisibleProvider);
     final unreadCount = ref.watch(unreadCountProvider);
     final selectedIndex = ref.watch(selectedTabIndexProvider);
+    // Home hides the bar on scroll; show it again on any tab change.
+    ref.listen<int>(selectedTabIndexProvider, (_, _) {
+      ref.read(bottomBarVisibleProvider.notifier).show();
+    });
     final mediaQuery = MediaQuery.of(context);
     final size = mediaQuery.size;
     final isTablet = size.shortestSide >= AppLayout.tabletBreakpoint;

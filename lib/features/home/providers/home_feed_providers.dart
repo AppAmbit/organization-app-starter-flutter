@@ -48,7 +48,8 @@ final homeFeedSectionsProvider = FutureProvider<List<FeedCollection>>((
 /// Resolves content blocks via 2-step CMS fetch:
 /// 1. Fetch `content_details` record (contains entry_id references in `.content`)
 /// 2. Fetch `content_detail_items` records matching unresolved entry_ids
-final contentDetailProvider = FutureProvider.family<ContentDetail?, String>((ref, id) async {
+final contentDetailProvider =
+    FutureProvider.autoDispose.family<ContentDetail?, String>((ref, id) async {
   try {
     debugPrint('[ContentDetail] Fetching details for ID: $id');
 
